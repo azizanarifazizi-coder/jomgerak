@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import {
-  DAYS, GROUPS, LVL, ACTS, MIN_GROUP, PARKS, REPORT_TYPES, SEGS, SLOTS, avgDay, currentSlot, parkName, reasons, resCode,
-  slotOf, topMatches, type ParkId, type Person, type Report, type SlotId,
+  DAYS, GROUPS, LVL, ACTS, MIN_GROUP, PARKS, REPORT_TYPES, SEGS, SLOTS, avgDay, currentSlot, parkName, resCode, sharedReasons,
+  slotOf, topMatches, unitNumber, type ParkId, type Person, type Report, type SlotId,
 } from '../../shared/jomgerak';
 import { Button, C, Card, Chip, Label, Meter, Note, Row, s } from './ui';
 
@@ -17,8 +17,8 @@ export function VerifyScreen({ onVerify, busy }: { onVerify: (precinct: number, 
 
   async function submit() {
     if (Date.now() < lockUntil) { setError('Too many tries. Wait a minute, then try again.'); return; }
-    const h = /^\d{1,4}$/.test(house.trim()) ? +house.trim() : 0;
-    if (!h || h > 500) { setError('Enter your house or unit number using digits only.'); return; }
+    const h = unitNumber(house);
+    if (!h) { setError('Enter a house number from 1 to 500, or an apartment unit like B-12-3A.'); return; }
     const c = code.trim().toUpperCase();
     if (!/^ELM-\d-\d{3}$/.test(c)) { setError('Resident codes look like ELM-4-123. Check your handover pack.'); return; }
     const err = await onVerify(precinct, h, c);
@@ -35,12 +35,13 @@ export function VerifyScreen({ onVerify, busy }: { onVerify: (precinct: number, 
       <Label>Precinct</Label>
       <View style={s.chips}>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <Chip key={n} title={`P${n}`} on={precinct === n} onPress={() => setPrecinct(n)} />)}</View>
       <Label>House or unit number</Label>
-      <TextInput style={s.input} value={house} onChangeText={(t) => { setHouse(t); setError(''); }} keyboardType="number-pad" maxLength={4} placeholder="e.g. 17" placeholderTextColor={C.muted} />
+      <TextInput style={s.input} value={house} onChangeText={(t) => { setHouse(t); setError(''); }} autoCapitalize="characters" autoCorrect={false} maxLength={12} placeholder="e.g. 17 or B-12-3A" placeholderTextColor={C.muted} />
       <Label>Resident code</Label>
       <TextInput style={s.input} value={code} onChangeText={(t) => { setCode(t); setError(''); }} autoCapitalize="characters" maxLength={12} placeholder="ELM-0-000" placeholderTextColor={C.muted} />
       {!!error && <Text style={s.err}>{error}</Text>}
       <Button title={busy ? 'Checking…' : 'Verify my home'} onPress={submit} disabled={busy} />
       <Button ghost title="Fill in demo resident (Aina, P4, No. 17)" onPress={() => { setPrecinct(4); setHouse('17'); setCode(resCode(4, 17)); setError(''); }} />
+      <Button ghost title="Fill in demo apartment (P4, B-12-3A)" onPress={() => { setPrecinct(4); setHouse('B-12-3A'); setCode(resCode(4, unitNumber('B-12-3A')!)); setError(''); }} />
       <Card style={{ backgroundColor: C.sunk, borderColor: C.sunk }}>
         <Label>Why we check</Label>
         <Text style={s.muted}>Only verified neighbours can see groups, send buddy requests or report problems, so strangers can’t use the app to learn when parks are busy.</Text>
@@ -119,7 +120,7 @@ export function GroupsScreen(p: { going: (id: string) => number; joined: (id: st
 }
 
 // ---------- Buddies (logistic regression model) ----------
-export function BuddiesScreen(p: { me: Person; setMe: (m: Person) => void; requested: (n: string) => boolean; busy: (k: string) => boolean; onRequest: (n: string) => void }) {
+export function BuddiesScreen(p: { me: Person; setMe: (m: Person) => void; requested: (n: string) => boolean; busy: (k: string) => boolean; onRequest: (n: string) => void; onCancel: (n: string) => void }) {
   const m = p.me;
   const toggle = <T,>(arr: T[], v: T) => (arr.includes(v) ? (arr.length > 1 ? arr.filter((x) => x !== v) : arr) : [...arr, v]);
   const matches = topMatches(m);
@@ -132,48 +133,54 @@ export function BuddiesScreen(p: { me: Person; setMe: (m: Person) => void; reque
         <View style={s.chips}>{ACTS.map((a) => <Chip key={a} title={a} on={m.acts.includes(a)} onPress={() => p.setMe({ ...m, acts: toggle(m.acts, a) })} />)}</View>
       </Card>
       <Label>Top matches</Label>
-      {matches.map((r) => {
-        const sent = p.requested(r.person.name), b = p.busy('r' + r.person.name), why = reasons(r.contrib);
+      {matches.map((r, i) => {
+        const sent = p.requested(r.person.name), b = p.busy('r' + r.person.name), why = sharedReasons(m, r.person);
         return (
           <Card key={r.person.name}>
             <Row>
               <View style={{ flex: 1 }}><Text style={s.h}>{r.person.name}</Text><Text style={s.note}>{LVL[r.person.level]} · Precinct {r.person.precinct} · {r.person.acts.join(', ')}</Text></View>
-              <View style={{ alignItems: 'flex-end' }}><Text style={{ fontSize: 22, fontWeight: '800', color: C.green }}>{Math.round(r.prob * 100)}%</Text><Text style={s.note}>likely to keep meeting</Text></View>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: C.green }}>{['Best match', '2nd match', '3rd match'][i]}</Text>
             </Row>
-            {why.length > 0 && <Text style={s.note}>Why: {why.join(', ')}</Text>}
+            {why.map((w) => <Text key={w} style={{ fontSize: 13, color: C.fg }}>✓ {w}</Text>)}
             {Object.entries(r.factors).map(([k, v]) => (
               <Row key={k} style={{ flexWrap: 'nowrap' }}><Text style={[s.note, { width: 78 }]}>{k[0].toUpperCase() + k.slice(1)}</Text><Meter value={v} /><Text style={[s.note, { width: 28, textAlign: 'right' }]}>{Math.round(v * 100)}</Text></Row>
             ))}
-            <Button ghost={sent} title={b ? 'Sending…' : sent ? 'Request sent' : 'Send buddy request'} onPress={() => p.onRequest(r.person.name)} disabled={sent || b} />
+            {sent && <Text style={s.note}>Request sent. Next, {r.person.name} has to accept before you can meet. Neighbours are simulated in this prototype, so nobody can reply yet.</Text>}
+            {sent ? <Button ghost title={b ? 'Cancelling…' : 'Cancel request'} onPress={() => p.onCancel(r.person.name)} disabled={b} />
+              : <Button title={b ? 'Sending…' : 'Send buddy request'} onPress={() => p.onRequest(r.person.name)} disabled={b} />}
           </Card>
         );
       })}
-      <Note>A logistic regression model ranks neighbours by how likely a pair is to keep exercising together. Both people must accept, and the first meetup is suggested inside a group session.</Note>
+      <Note>Neighbours who share an activity with you come first. A logistic regression model then orders them by how likely a pair is to keep exercising together. In a pilot, both people would have to accept, and the first meetup would be inside a group session.</Note>
     </View>
   );
 }
 
 // ---------- Report ----------
 export function ReportScreen(p: { mine: Report[]; busy: boolean; onSend: (r: { type: string; park: ParkId; seg: string; spot: string; note: string }) => Promise<boolean> }) {
-  const [type, setType] = useState('Lighting');
-  const [park, setPark] = useState<ParkId>('lake');
-  const [seg, setSeg] = useState(SEGS.lake[0].id);
+  const [type, setType] = useState('');
+  const [park, setPark] = useState<ParkId | ''>('');
+  const [seg, setSeg] = useState('');
   const [spot, setSpot] = useState('');
   const [note, setNote] = useState('');
   const [err, setErr] = useState('');
   async function send() {
+    if (!type) { setErr('Choose what is wrong.'); return; }
+    if (!park) { setErr('Choose the park.'); return; }
+    if (!seg) { setErr('Choose which part of the park.'); return; }
     if (spot.trim().length < 3) { setErr('Add where the problem is, so the team can find it.'); return; }
     const ok = await p.onSend({ type, park, seg, spot: spot.trim().slice(0, 120), note: note.trim().slice(0, 500) });
-    if (ok) { setSpot(''); setNote(''); setErr(''); }
+    if (ok) { setType(''); setPark(''); setSeg(''); setSpot(''); setNote(''); setErr(''); }
   }
   return (
     <View style={{ gap: 12 }}>
       <Label>What’s wrong?</Label>
-      <View style={s.chips}>{REPORT_TYPES.map((t) => <Chip key={t} title={t} on={t === type} onPress={() => setType(t)} />)}</View>
+      <View style={s.chips}>{REPORT_TYPES.map((t) => <Chip key={t} title={t} on={t === type} onPress={() => { setType(t); setErr(''); }} />)}</View>
       <Label>Park</Label>
-      <View style={s.chips}>{PARKS.map((x) => <Chip key={x.id} title={x.name} on={x.id === park} onPress={() => { setPark(x.id); setSeg(SEGS[x.id][0].id); }} />)}</View>
+      <View style={s.chips}>{PARKS.map((x) => <Chip key={x.id} title={x.name} on={x.id === park} onPress={() => { setPark(x.id); setSeg(SEGS[x.id].length === 1 ? SEGS[x.id][0].id : ''); setErr(''); }} />)}</View>
       <Label>Which part of the park?</Label>
-      <View style={s.chips}>{SEGS[park].map((x) => <Chip key={x.id} title={x.name} on={x.id === seg} onPress={() => setSeg(x.id)} />)}</View>
+      {park ? <View style={s.chips}>{SEGS[park].map((x) => <Chip key={x.id} title={x.name} on={x.id === seg} onPress={() => { setSeg(x.id); setErr(''); }} />)}</View>
+        : <Text style={s.muted}>Choose a park first.</Text>}
       <Label>Where exactly?</Label>
       <TextInput style={s.input} value={spot} onChangeText={(t) => { setSpot(t); setErr(''); }} maxLength={120} placeholder="e.g. Second lamp after the jetty" placeholderTextColor={C.muted} />
       <Label>Details (optional)</Label>

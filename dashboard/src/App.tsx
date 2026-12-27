@@ -15,6 +15,9 @@ const DEMO_REPORTS: Report[] = [
 const weekStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
 const whenText = (r: Report) => r.when_label || new Date(r.created_at).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
+// Plain words for how far below normal a number is, so managers do not need to know what sigma means.
+const quietWords = (z: number) => (Math.abs(z) < 2 ? 'a little quieter than usual' : Math.abs(z) < 4 ? 'much quieter than usual' : 'far quieter than usual');
+
 export default function App() {
   const [reports, setReports] = useState<Report[]>(supabase ? [] : DEMO_REPORTS);
   const [checkins, setCheckins] = useState<Checkin[]>([]);
@@ -91,7 +94,7 @@ export default function App() {
           <div className="row"><h2>Anomaly alerts</h2><span className="muted small">Weeks 7–8 vs what the model expects</span></div>
           <label className="slider">Flag when usage is
             <input type="range" min={1} max={6} step={0.5} value={thr} onChange={(e) => setThr(+e.target.value)} />
-            <b className="mono">{thr.toFixed(1)}σ</b> below the model’s expectation
+            <b title={`${thr.toFixed(1)}σ below what the model expects`}>{quietWords(thr)}</b> or worse
           </label>
           {alerts.length ? alerts.map((a) => {
             const high = a.reports.length > 0;
@@ -101,17 +104,17 @@ export default function App() {
               <div key={a.park.id + a.slot.id} className={`alert ${high ? 'high' : ''}`}>
                 <div>
                   <span className="pri">{high ? 'High priority' : 'Check on site'}</span>
-                  <h3>{a.park.name}, {a.slot.label.toLowerCase()}: unusually quiet <span className="z">{a.z.toFixed(1)}σ</span></h3>
+                  <h3>{a.park.name}, {a.slot.label.toLowerCase()}: <span title={`${a.z.toFixed(1)}σ against what the model expects`}>{quietWords(a.z)}</span></h3>
                   <p>Model expected about {Math.round(a.e)} people per session; actual {Math.round(a.a)}. {a.abn} of {a.n} sessions were abnormal.
                     {high ? ` ${a.reports.length} open report${a.reports.length > 1 ? 's' : ''} at this park, mostly ${top}, so that is the likely cause.` : ' No open reports here. Worth a site visit.'}</p>
                 </div>
                 <Spark actual={weekly(a.park.id, a.si)} exp={weeklyExpected(a.park.id, a.si)} />
               </div>
             );
-          }) : <div className="empty">Nothing is {thr.toFixed(1)}σ below what the model expects.</div>}
+          }) : <div className="empty">No park is {quietWords(thr)}.</div>}
           <p className="note">Solid line: actual weekly check-ins. Dashed: what the model expected. People quietly avoid broken or unsafe areas before anyone complains.</p>
           <details className="model"><summary>How the anomaly model works</summary>
-            <p>One ridge regression per park on log(people + 1), trained on weeks 1–6 ({ANOMALY.central.n} sessions per park). Inputs: day of week, time slot, weekend × slot, week trend (17 features). A slot is flagged when its average z-score over weeks 7–8 is at or below −{thr.toFixed(1)}σ.</p>
+            <p>One ridge regression per park on log(people + 1), trained on weeks 1–6 ({ANOMALY.central.n} sessions per park). Inputs: day of week, time slot, weekend × slot, week trend (17 features). A slot is flagged when its average z-score over weeks 7–8 is at or below −{thr.toFixed(1)}σ. σ (sigma) is how much numbers normally vary, so a bigger σ means further from normal.</p>
             <dl>{PARKS.map((p) => <Fragment key={p.id}><dt>{p.name}</dt><dd className="mono">R² {ANOMALY[p.id].r2.toFixed(2)} · held-out error ±{ANOMALY[p.id].mae.toFixed(1)} people ({Math.round(ANOMALY[p.id].mape * 100)}%)</dd></Fragment>)}</dl>
           </details>
           <details className="model"><summary>How buddy matching learns</summary>
@@ -236,7 +239,7 @@ function PathMap({ slot, mode, reports }: { slot: number; mode: 'change' | 'usag
         <text x={450} y={144} textAnchor="middle" className="map-water">Elmina lake</text>
         <rect x={496} y={276} width={140} height={64} rx={16} fill="color-mix(in srgb, var(--green) 10%, var(--surface))" />
         <text x={150} y={30} textAnchor="middle" className="map-park">Central Park</text>
-        <text x={450} y={26} textAnchor="middle" className="map-park">Lakeside Track</text>
+        <text x={450} y={260} textAnchor="middle" className="map-park">Lakeside Track</text>
         <text x={566} y={358} textAnchor="middle" className="map-park">Precinct 4 Pocket Park</text>
         {segs.map((s) => { const ch = s.b ? Math.round((s.r / s.b - 1) * 100) : 0; return <path key={s.k} d={GEO[s.k].d} fill="none" stroke={col(s)} strokeWidth={14} strokeLinecap="round"><title>{`${segName(s.k)}: about ${Math.round(s.r)} people per session, ${ch >= 0 ? '+' : ''}${ch}% vs normal`}</title></path>; })}
         {Object.entries(pins).map(([k, rs]) => { const [x, y] = GEO[k].mid; return (
