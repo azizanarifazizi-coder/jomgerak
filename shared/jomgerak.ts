@@ -114,6 +114,18 @@ export const PEOPLE: Person[] = [{ name: 'Sarah', level: 0, slots: ['evening', '
 // The database checks the same formula in its verify_resident() function.
 export const resCode = (precinct: number, house: number) => `ELM-${precinct}-${String(((house * 37 + precinct * 11) % 900) + 100)}`;
 
+// House or unit number as the resident types it: "17", "B-12-3A", "b 12 3a".
+export const cleanUnit = (t: string) => t.trim().toUpperCase().replace(/[\s/-]+/g, '-');
+// Turns it into the 1-500 number that verify_resident() expects. House numbers stay as they are.
+// Demo only: different apartment units can share a number. A pilot would look up the real unit.
+export function unitNumber(t: string): number | null {
+  const u = cleanUnit(t);
+  if (/^\d+$/.test(u)) return +u >= 1 && +u <= 500 ? +u : null;
+  if (!/^[A-Z0-9]+(-[A-Z0-9]+)*$/.test(u) || !/\d/.test(u)) return null;
+  let h = 0; for (const c of u) h = (h * 31 + c.charCodeAt(0)) % 1000003;
+  return (h % 500) + 1;
+}
+
 // =====================================================================
 // MODEL 1 · Anomaly detection: ridge regression on log(people + 1), one per park
 // Features: intercept, day of week (6), time slot (4), weekend x slot (5), week trend (1) = 17
@@ -217,7 +229,19 @@ export const BUDDY = (() => {
     match: (me: Person, p: Person) => { const x = pairX(me, p); return { prob: pred(x), contrib: x.map((v, k) => v * w[k + 1]) }; },
   };
 })();
+// Neighbours who share at least one activity come first, then the model decides the order.
 export function topMatches(me: Person, n = 3) {
-  return PEOPLE.map((p) => ({ person: p, factors: factors(me, p), ...BUDDY.match(me, p) })).sort((a, b) => b.prob - a.prob).slice(0, n);
+  const shares = (f: { activities: number }) => Number(f.activities > 0);
+  return PEOPLE.map((p) => ({ person: p, factors: factors(me, p), ...BUDDY.match(me, p) }))
+    .sort((a, b) => shares(b.factors) - shares(a.factors) || b.prob - a.prob).slice(0, n);
 }
-export const reasons = (contrib: number[]) => contrib.map((c, k) => ({ c, k })).filter((o) => o.c > 0.15).sort((a, b) => b.c - a.c).slice(0, 3).map((o) => BUDDY_FEATURES[o.k].toLowerCase());
+// Plain reasons for a match, taken only from what the two people really have in common.
+export function sharedReasons(me: Person, p: Person) {
+  const acts = me.acts.filter((a) => p.acts.includes(a)), slots = me.slots.filter((x) => p.slots.includes(x));
+  const out: string[] = [];
+  if (acts.length) out.push(`Both like ${acts.join(', ').toLowerCase()}`);
+  if (slots.length) out.push(`Both free: ${slots.map((x) => slotOf(x).label.toLowerCase()).join(', ')}`);
+  if (me.precinct === p.precinct) out.push('Same precinct'); else if (Math.abs(me.precinct - p.precinct) === 1) out.push('Next-door precinct');
+  if (me.level === p.level) out.push(`Both ${LVL[me.level].toLowerCase()} level`);
+  return out;
+}

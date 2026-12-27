@@ -75,6 +75,7 @@ create policy "leave joins" on joins for delete using (true);
 
 create policy "read requests" on buddy_requests for select using (true);
 create policy "add requests" on buddy_requests for insert with check (true);
+create policy "cancel requests" on buddy_requests for delete using (true);
 
 -- Only the count per precinct is readable; inserts go through verify_resident().
 create policy "read verifications" on verifications for select using (true);

@@ -27,6 +27,7 @@ export default function App() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = (m: string) => { setToast(m); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(''), 2800); };
+  const go = (t: Tab) => { setTab(t); setToast(''); }; // a message belongs to the tab it came from
   const isBusy = (k: string) => !!busy[k];
   async function run(k: string, fn: () => Promise<void>) {
     if (busy[k]) return;
@@ -91,7 +92,7 @@ export default function App() {
   }
   async function unverify() {
     if (supabase) await attempt(() => supabase!.rpc('unverify_resident', { p_device: device }));
-    setVerified(null); saveLocal('verified', null); setTab('parks');
+    setVerified(null); saveLocal('verified', null); go('parks');
   }
   const going = (id: string) => (GROUPS.find((g) => g.id === id)?.going ?? 0) + joins.filter((j) => j.group_id === id).length;
   const joined = (id: string) => joins.some((j) => j.group_id === id && j.device_id === device);
@@ -117,6 +118,16 @@ export default function App() {
         if (!res.ok && !/duplicate/i.test(res.message ?? '')) { flash(res.message ?? 'That did not save.'); return; }
       }
       setRequests((r) => (r.includes(name) ? r : [...r, name])); flash(`Request sent to ${name}`);
+    });
+  }
+  function cancelRequest(name: string) {
+    run('r' + name, async () => {
+      if (supabase) {
+        // select() returns the deleted rows. None means the database does not allow it yet (see supabase/add-cancel-request.sql).
+        const res = await attempt(() => supabase!.from('buddy_requests').delete().eq('to_name', name).eq('device_id', device).select('to_name'));
+        if (!res.ok || !res.data?.length) { flash(res.message ?? 'The request could not be cancelled.'); return; }
+      }
+      setRequests((r) => r.filter((x) => x !== name)); flash(`Request to ${name} cancelled`);
     });
   }
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -165,22 +176,22 @@ export default function App() {
         <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
           {!ready ? <Text style={{ color: C.muted }}>Loading…</Text>
             : !verified ? <VerifyScreen onVerify={verify} busy={isBusy('verify')} />
-            : tab === 'parks' ? <ParksScreen park={park} setPark={setPark} liveCount={checkins.filter((c) => c.park === park).length} checkedIn={checkedIn} busy={isBusy('ci')} onCheckin={checkin} onGroups={() => setTab('groups')} going={going} />
+            : tab === 'parks' ? <ParksScreen park={park} setPark={setPark} liveCount={checkins.filter((c) => c.park === park).length} checkedIn={checkedIn} busy={isBusy('ci')} onCheckin={checkin} onGroups={() => go('groups')} going={going} />
             : tab === 'groups' ? <GroupsScreen going={going} joined={joined} busy={isBusy} onToggle={toggleJoin} />
-            : tab === 'buddies' ? <BuddiesScreen me={me} setMe={setMe} requested={(n) => requests.includes(n)} busy={isBusy} onRequest={request} />
+            : tab === 'buddies' ? <BuddiesScreen me={me} setMe={setMe} requested={(n) => requests.includes(n)} busy={isBusy} onRequest={request} onCancel={cancelRequest} />
             : <ReportScreen mine={myReports} busy={isBusy('rep')} onSend={sendReport} />}
         </ScrollView>
+        {!!toast && <View style={st.toast} accessibilityLiveRegion="polite"><Text style={{ color: '#fff', fontWeight: '600' }}>{toast}</Text></View>}
         {verified && (
           <SafeAreaView edges={['bottom']} style={st.nav}>
             {(['parks', 'groups', 'buddies', 'report'] as Tab[]).map((t) => (
-              <Pressable key={t} onPress={() => setTab(t)} style={st.navBtn} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}>
+              <Pressable key={t} onPress={() => go(t)} style={st.navBtn} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}>
                 <Text style={[st.navIcon, tab === t && { color: C.green }]}>{{ parks: '▮▮', groups: '◉◉', buddies: '♥', report: '⚠' }[t]}</Text>
                 <Text style={[st.navText, tab === t && { color: C.green }]}>{t[0].toUpperCase() + t.slice(1)}</Text>
               </Pressable>
             ))}
           </SafeAreaView>
         )}
-        {!!toast && <View style={st.toast} pointerEvents="none"><Text style={{ color: '#fff', fontWeight: '600' }}>{toast}</Text></View>}
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -197,5 +208,5 @@ const st = StyleSheet.create({
   navBtn: { flex: 1, alignItems: 'center', paddingVertical: 8, gap: 2 },
   navIcon: { fontSize: 16, color: C.muted },
   navText: { fontSize: 12, fontWeight: '600', color: C.muted },
-  toast: { position: 'absolute', bottom: 90, left: 16, right: 16, backgroundColor: C.fg, borderRadius: 10, padding: 12, alignItems: 'center' },
+  toast: { backgroundColor: C.fg, padding: 12, alignItems: 'center' }, // sits above the tab bar and covers nothing
 });
